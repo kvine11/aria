@@ -1,0 +1,4 @@
+A − B,Δ success (pts),95% CI,only A solves,only B solves,sign-test p
+ARIA − Random,5.0,"[-12.5, +22.5]",7,5,0.774
+ARIA − Always,5.0,"[-10.0, +20.0]",6,4,0.754
+ARIA − Executor-only,10.0,"[-2.5, +25.0]",6,2,0.289
