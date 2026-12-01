@@ -211,3 +211,7 @@ Future work could use more comprehensive hidden tests, larger training and evalu
 Claude was used to assist with the code implementation. Claude and ChatGPT were also used to assist with understanding the research paper
 
 ## Team Contributions
+Kevin: Code Generation + Slides
+Chelsea: Code Generation + Slides
+Yiyuan: Slides
+Alan: Code Generation 
