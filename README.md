@@ -1,6 +1,13 @@
 # ARIA, simplified: learning *when* a small model should ask a big one
 
-A small-scale replication of **"Ask Your Advisor: Learning When to Consult Stronger Models in Agentic Systems"** (ARIA; Sowietzki et al., arXiv:2610.13870).
+A small-scale replication of **"Ask Your Advisor: Learning When to Consult Stronger Models in Agentic Systems"** (ARIA).
+
+**Original paper:** Pascal Sowietzki, Steffen Holter, Yannick Metz, Emil Kasper, Raphael Baur, Mennatallah El-Assady.
+*Ask Your Advisor: Learning When to Consult Stronger Models in Agentic Systems.* arXiv:2610.13870v1, 2026.
+<https://arxiv.org/abs/2610.13870> · authors' code: <https://github.com/Pasl4/aria>
+
+**External resources:** APPS dataset ([`codeparrot/apps`](https://huggingface.co/datasets/codeparrot/apps); Hendrycks et al., 2021),
+[Ollama](https://ollama.com), `qwen2.5-coder:1.5b` and `qwen2.5-coder:14b`.
 
 A cheap **executor** model solves a task step by step. At fixed contact points it can stay SILENT or CONSULT a stronger **advisor** model.
 ARIA learns a small table, 24 states × 2 actions, that says when consulting is worth the extra cost. It uses Monte Carlo control with a reward of task success minus a per-consultation penalty κ.
@@ -53,14 +60,15 @@ Tables are in `results/*.csv`.
 
 ## Reproducing
 
-**Dependencies:** Python 3.12, and [Ollama](https://ollama.com) only if you want to re-run the models.
+**Dependencies:** Python 3.12 or newer (`requirements.txt`), and [Ollama](https://ollama.com) only if you want to re-run the models.
 
 ```bash
 uv venv --python 3.12 .venv            # or: python3.12 -m venv .venv
 .venv/bin/pip install -r requirements.txt   # with uv: uv pip install -r requirements.txt
 ```
 
-**1 · Replay mode (default, under a minute, no models needed).** Every episode is saved in `runs/*.jsonl`. With `ARIA_RUN_LLM` unset, the notebook never calls a model. It rebuilds every table and figure from the saved runs:
+**1 · Replay mode (default, under a minute, no models needed).** Every episode is saved in `runs/*.jsonl`. With `ARIA_RUN_LLM` unset, the notebook never calls a model. It rebuilds every table and figure from the saved runs
+(this overwrites the files in `results/`; PNG bytes can differ between machines even when the numbers match):
 
 ```bash
 .venv/bin/jupyter nbconvert --to notebook --execute --inplace aria_replication.ipynb
@@ -78,6 +86,18 @@ ARIA_RUN_LLM=1 jupyter nbconvert --to notebook --execute --inplace --ExecutePrep
 Runs are resumable: an interrupted run continues where it stopped. `SMOKE=1` adds a 2-task-per-condition check first.
 
 **Data access:** the notebook streams the APPS test split (`codeparrot/apps`, Hugging Face) on first use. It caches 200 interview and 200 competition stdin/stdout problems in `data/apps_subset.json`, which is included. `data/tasks.json` holds the frozen train/test split chosen by the pilot.
+
+### Code changes made after the saved runs
+
+The runs in `runs/` were produced **before** these changes. Replay mode reads the saved records, so its tables are unaffected.
+A new full re-run could give different numbers.
+
+* **Code extraction fixed.** The old pattern accepted any untagged block and could mistake a closing fence for an opening one.
+  In `runs/test_aria_uptake.jsonl`, some extracted "programs" are only sample input. Raw replies were not saved, so the old runs cannot be re-parsed.
+* **Empty or broken programs after mid-trajectory advice** in the saved runs (ARIA → ARIA + uptake):
+  no code extracted 4 → 20; extracted code with a syntax error 2 → 12.
+* **New logging.** Each new record stores raw executor replies, token counts and the stop reason (`turns`, `advisor_call`).
+* Program output that is not valid UTF-8 now counts as a wrong answer instead of crashing the run.
 
 ## Design decisions
 
@@ -110,3 +130,11 @@ data/                    cached APPS subset + frozen train/test split
 runs/                    every episode, one JSON line each (replay source)
 results/                 figures (.png) and tables (.csv)
 ```
+
+## AI use
+
+_TODO (team): state how AI was used._
+
+## Team contributions
+
+_TODO (team): each member's contribution to research understanding, design, coding, experiments and presentation._

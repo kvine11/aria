@@ -30,7 +30,7 @@ def run_program(code, stdin, timeout=4.0):
         p.write_text(code)
         try:
             r = subprocess.run([sys.executable, "-I", str(p)], input=stdin, capture_output=True, text=True,
-                               timeout=timeout, cwd=d, env={"PATH": os.environ.get("PATH", "")})
+                               errors="replace", timeout=timeout, cwd=d, env={"PATH": os.environ.get("PATH", "")})
             return r.returncode, r.stdout, r.stderr
         except subprocess.TimeoutExpired:
             return None, "", "TIMEOUT (4s)"
@@ -58,8 +58,25 @@ def feedback(results):
 
 
 def extract_code(text):
-    """Last ```python block in a reply ('' if none)."""
-    blocks = re.findall(r"```(?:python|py)?\s*\n(.*?)```", text, re.S)
+    """The program in a reply: the last ```python block, else the last untagged block ('' if none).
+
+    Fences are read line by line, so a closing fence is never mistaken for an opening one, and a trailing untagged
+    block (e.g. sample input) cannot replace a tagged program. Unclosed blocks (cut-off replies) are ignored."""
+    tagged, untagged, lang, body = [], [], None, []
+    for line in text.splitlines():
+        fence = re.match(r"\s*```\s*([\w+-]*)\s*$", line)
+        if lang is None:
+            if fence:
+                lang, body = fence.group(1).lower(), []
+        elif fence and not fence.group(1):
+            if lang in ("python", "py", "python3"):
+                tagged.append("\n".join(body))
+            elif not lang:
+                untagged.append("\n".join(body))
+            lang = None
+        else:
+            body.append(line)
+    blocks = tagged or untagged
     return blocks[-1].strip() if blocks else ""
 
 
@@ -80,7 +97,8 @@ def compute_used():
 
 
 def llm(model, system, messages, max_tokens=1024, num_ctx=8192):
-    """One chat call to a local model. Returns (text, cost) with cost in TFLOP = 2 * params * tokens / 1e12."""
+    """One chat call to a local model. Returns (text, cost, info) with cost in TFLOP = 2 * params * tokens / 1e12.
+    info records token counts and why generation stopped ('length' = cut off at max_tokens)."""
     global _spent
     if not RUN_LLM:
         raise RuntimeError("ARIA_RUN_LLM is off: not calling the local models")
@@ -94,7 +112,9 @@ def llm(model, system, messages, max_tokens=1024, num_ctx=8192):
     cost = 2 * PARAMS_B[model] * 1e9 * tokens / 1e12
     with _lock:
         _spent += cost
-    return out["message"]["content"], cost
+    info = dict(prompt_tokens=out.get("prompt_eval_count", 0), output_tokens=out.get("eval_count", 0),
+                done_reason=out.get("done_reason"))
+    return out["message"]["content"], cost, info
 
 
 # ---------------------------------------------------------------- tasks (APPS)
@@ -249,4 +269,9 @@ def save(fig, name):
 assert run_tests("print(int(input())*2)", [("3\n", "6\n")])[0]["ok"]
 assert not run_tests("print(int(input())*2)", [("4\n", "9\n")])[0]["ok"]
 assert extract_code("x\n```python\nprint(1)\n```\n```python\nprint(2)\n```") == "print(2)"
+assert extract_code("```python\nprint(1)\n```\nSample:\n```\n3 3\n```") == "print(1)"   # sample data is not the program
+assert extract_code("```bash\nls\n```\n```python\nprint(1)\n```") == "print(1)"          # other languages are skipped
+assert extract_code("```\nprint(1)\n```") == "print(1)"                                     # untagged fallback
+assert extract_code("```python\nprint(1)") == ""                                            # cut-off reply
+assert run_tests("import sys; sys.stdout.buffer.write(bytes([255]))", [("", "x")])[0]["ok"] is False
 assert abs(match_p([2, 2], [4, 4], 4) - 0.5) < 1e-3
