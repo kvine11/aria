@@ -85,11 +85,27 @@ def norm(code):
 
 
 # ---------------------------------------------------------------- local models (Ollama), compute metering
+def load_jsonl(path):
+    """Read a .jsonl file. A half-written last line (a run killed mid-write) is skipped with a warning, so runs can resume."""
+    if not Path(path).exists():
+        return []
+    out = []
+    for i, line in enumerate(open(path), 1):
+        if not line.strip():
+            continue
+        try:
+            out.append(json.loads(line))
+        except json.JSONDecodeError:
+            print(f"WARNING: skipping unreadable line {i} of {Path(path).name} (interrupted write?)")
+    return out
+
+
 def _load_spent():
-    return sum(json.loads(l)["cost"] for p in RUNS.glob("*.jsonl") for l in open(p))
+    return sum(r["cost"] for p in RUNS.glob("*.jsonl") for r in load_jsonl(p))
 
 
 _spent, _lock = _load_spent(), threading.Lock()
+WARNINGS = Counter()   # replies cut off at max_tokens, and prompts that (nearly) filled the context window
 
 
 def compute_used():
@@ -114,6 +130,9 @@ def llm(model, system, messages, max_tokens=1024, num_ctx=8192):
         _spent += cost
     info = dict(prompt_tokens=out.get("prompt_eval_count", 0), output_tokens=out.get("eval_count", 0),
                 done_reason=out.get("done_reason"))
+    with _lock:   # Ollama silently drops the oldest prompt text when the context is full; count both problems
+        WARNINGS["length"] += info["done_reason"] == "length"
+        WARNINGS["context"] += info["prompt_tokens"] >= 0.95 * num_ctx
     return out["message"]["content"], cost, info
 
 
@@ -155,25 +174,31 @@ def load_apps(path=DATA / "apps_subset.json", per_level=200):
 
 
 # ---------------------------------------------------------------- saved, resumable runs
-def load_jsonl(path):
-    return [json.loads(l) for l in open(path)] if Path(path).exists() else []
-
-
 def task_rng(seed, name, task_id):
     """A reproducible random stream per (condition, task)."""
     return random.Random(int(hashlib.sha256(f"{seed}|{name}|{task_id}".encode()).hexdigest()[:12], 16))
 
 
-def run_condition(name, tasks, run_one, workers=4):
-    """Run run_one(task) on every task not yet in runs/<name>.jsonl (parallel, resumable). Returns records in task order."""
+def run_condition(name, tasks, run_one, workers=4, stamp=None):
+    """Run run_one(task) on every task not yet in runs/<name>.jsonl (parallel, resumable). Returns records in task order.
+
+    `stamp` (a dict of the settings that define this condition) is saved in every new record. Saved records whose stamp
+    differs from the current one are still used, but a warning says so, since they may come from other settings."""
     path, lock = RUNS / f"{name}.jsonl", threading.Lock()
     done = {r["task"]: r for r in load_jsonl(path)}
+    if stamp is not None:
+        stale = sum(1 for r in done.values() if "stamp" in r and r["stamp"] != stamp)
+        if stale:
+            print(f"WARNING [{name}]: {stale} saved episodes were made with different settings than now ({stamp}); "
+                  "move runs/ aside for a clean re-run")
     todo = [t for t in tasks if t["id"] not in done]
     if todo and not RUN_LLM:
         print(f"[{name}] {len(todo)} episodes not run yet (ARIA_RUN_LLM off): using the {len(done)} saved ones")
     elif todo:
         def one(t):
             r = run_one(t)
+            if stamp is not None:
+                r["stamp"] = stamp
             with lock:
                 done[t["id"]] = r
                 with open(path, "a") as f:
@@ -181,6 +206,9 @@ def run_condition(name, tasks, run_one, workers=4):
         with ThreadPoolExecutor(workers) as pool:
             list(pool.map(one, todo))
         print(f"[{name}] {len(todo)} new episodes; compute so far {_spent:.0f} TFLOP")
+        if WARNINGS:
+            print(f"WARNING: {WARNINGS['length']} replies hit the token limit and {WARNINGS['context']} prompts filled the "
+                  f"context window so far (see 'turns' / 'advisor_call' in the records)")
     return [done[t["id"]] for t in tasks if t["id"] in done]
 
 
@@ -272,6 +300,12 @@ assert extract_code("x\n```python\nprint(1)\n```\n```python\nprint(2)\n```") == 
 assert extract_code("```python\nprint(1)\n```\nSample:\n```\n3 3\n```") == "print(1)"   # sample data is not the program
 assert extract_code("```bash\nls\n```\n```python\nprint(1)\n```") == "print(1)"          # other languages are skipped
 assert extract_code("```\nprint(1)\n```") == "print(1)"                                     # untagged fallback
+import io, contextlib
+_f = RUNS / "_selfcheck.jsonl"
+_f.write_text('{"a": 1}\n{"a": 2')   # second line is cut off
+with contextlib.redirect_stdout(io.StringIO()):
+    assert load_jsonl(_f) == [{"a": 1}]
+_f.unlink()
 assert extract_code("```python\nprint(1)") == ""                                            # cut-off reply
 assert run_tests("import sys; sys.stdout.buffer.write(bytes([255]))", [("", "x")])[0]["ok"] is False
 assert abs(match_p([2, 2], [4, 4], 4) - 0.5) < 1e-3

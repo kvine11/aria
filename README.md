@@ -131,7 +131,7 @@ Replay mode uses saved episode records in `runs/*.jsonl` to regenerate the origi
 
 ```bash
 unset ARIA_RUN_LLM
-jupyter nbconvert --to notebook --execute --inplace aria_replication.ipynb
+.venv/bin/jupyter nbconvert --to notebook --execute --inplace aria_replication.ipynb
 ```
 
 Replay takes under a minute and overwrites the generated files in `results/`.
@@ -150,13 +150,13 @@ Preserve the original runs before starting a fresh experiment. Ensure `runs_save
 ```bash
 mv runs runs_saved
 
-ARIA_RUN_LLM=1 jupyter nbconvert --to notebook \
+ARIA_RUN_LLM=1 .venv/bin/jupyter nbconvert --to notebook \
     --execute --inplace \
     --ExecutePreprocessor.timeout=-1 \
     aria_replication.ipynb
 ```
 
-A full run takes approximately six hours on an Apple-silicon Mac without paid API access. Interrupted runs can resume using existing episode records. Setting `SMOKE=1` adds a preliminary two-task-per-condition check.
+A full run takes approximately six hours on an Apple-silicon Mac without paid API access. Interrupted runs can resume using existing episode records; a half-written last line is skipped. New records are stamped with their settings (models, steps, B, uptake), and the notebook warns if saved episodes came from different settings, if replies were cut off at the token limit, or if a prompt filled the 8,192-token context. Setting `SMOKE=1` adds a preliminary two-task-per-condition check.
 
 Use an isolated environment when executing model-generated programs.
 
